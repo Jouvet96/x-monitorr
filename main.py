@@ -5,39 +5,38 @@ def check_account():
 
     url = f"https://x.com/{USERNAME.lstrip('@')}"
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox"]
+    headers = {
+        "User-Agent": "Mozilla/5.0",
+        "Accept-Language": "tr-TR,tr;q=0.9"
+    }
+
+    response = requests.get(
+        url,
+        headers=headers,
+        timeout=20
+    )
+
+    if response.status_code == 403:
+        raise RuntimeError("X erişimi reddetti: HTTP 403")
+
+    if response.status_code != 200:
+        raise RuntimeError(
+            f"X profili yüklenemedi: HTTP {response.status_code}"
         )
 
-        try:
-            page = browser.new_page(locale="tr-TR")
-            response = page.goto(
-                url,
-                wait_until="domcontentloaded",
-                timeout=45000
-            )
+    from html import unescape
+    import re
 
-            page.wait_for_timeout(5000)
+    text = unescape(
+        re.sub(r"<[^>]+>", " ", response.text)
+    ).lower()
 
-            if response is None or response.status >= 400:
-                raise RuntimeError(
-                    f"X profili yüklenemedi. HTTP: "
-                    f"{response.status if response else 'Yanıt yok'}"
-                )
+    target_message = (
+        "yalnızca onaylı takipçiler "
+        f"@{USERNAME.lstrip('@').lower()} hesabının gönderilerini görebilir"
+    )
 
-            text = page.locator("body").inner_text().lower()
+    if target_message in text:
+        return "ACTIVE"
 
-            target_message = (
-                "yalnızca onaylı takipçiler "
-                "@xndvjo hesabının gönderilerini görebilir"
-            )
-
-            if target_message in text:
-                return "ACTIVE"
-
-            return "PASSIVE"
-
-        finally:
-            browser.close()
+    return "PASSIVE"
