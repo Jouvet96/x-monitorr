@@ -2,7 +2,7 @@
 import os
 import time
 import requests
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
 
 USERNAME = os.getenv("USERNAME")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -22,10 +22,7 @@ def send_telegram(message):
 
         response = requests.post(
             url,
-            data={
-                "chat_id": CHAT_ID,
-                "text": message
-            },
+            data={"chat_id": CHAT_ID, "text": message},
             timeout=20
         )
 
@@ -41,7 +38,7 @@ def send_telegram(message):
 
 def check_account():
     if not USERNAME:
-        raise ValueError("USERNAME environment variable eksik!")
+        raise ValueError("USERNAME tanımlanmamış!")
 
     url = f"https://x.com/{USERNAME.lstrip('@')}"
 
@@ -52,14 +49,7 @@ def check_account():
         )
 
         try:
-            page = browser.new_page(
-                locale="tr-TR",
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/124.0 Safari/537.36"
-                )
-            )
+            page = browser.new_page(locale="tr-TR")
 
             response = page.goto(
                 url,
@@ -70,51 +60,33 @@ def check_account():
             page.wait_for_timeout(5000)
 
             if response is None or response.status >= 400:
-                raise RuntimeError(
-                    f"X sayfası yüklenemedi. HTTP: "
-                    f"{response.status if response else 'Bilinmiyor'}"
-                )
+                raise RuntimeError("X profili yüklenemedi.")
 
             text = page.locator("body").inner_text().lower()
 
-            print("PAGE TEXT:")
-            print(text[:1500])
+            print("PAGE TEXT:", text[:1500])
 
-            # Geçici dondurulma / askıya alınma göstergeleri
             frozen_messages = [
                 "account suspended",
                 "account is suspended",
                 "hesap askıya alındı",
                 "hesabın askıya alındı",
-                "hesap geçici olarak donduruldu",
-                "your account is temporarily locked",
-                "account locked"
+                "account locked",
+                "hesabın kilitlendi"
             ]
 
-            # Korunan hesap göstergesi
-            protected_messages = [
-                "gönderilerini yalnızca onaylı takipçiler görebilir",
-                "gönderilerini yalnızca takipçilerin görebilir",
-                "these posts are protected"
-            ]
-
-            if any(msg in text for msg in frozen_messages):
+            if any(x in text for x in frozen_messages):
                 return "FROZEN"
 
-            if any(msg in text for msg in protected_messages):
-                return "ACTIVE"
-
-            # Sayfanın normal profil olarak açıldığını doğrula
-            if (
+            # Normal profilin görünür olduğunu doğrula.
+            profile_visible = (
                 page.locator('[data-testid="UserName"]').count() > 0
-                or page.locator('[data-testid="UserProfileHeader_Items"]').count() > 0
-            ):
+            )
+
+            if profile_visible:
                 return "ACTIVE"
 
-            raise RuntimeError(
-                "Hesap durumu doğrulanamadı. X sayfasında "
-                "beklenen profil veya durum bilgisi bulunamadı."
-            )
+            raise RuntimeError("Hesap durumu doğrulanamadı.")
 
         finally:
             browser.close()
@@ -125,36 +97,33 @@ def main():
 
     print("BOT STARTED")
 
-    send_telegram("✅ BOT ONLINE - Telegram bağlantısı test edildi.")
+    send_telegram("✅ BOT ONLINE - Telegram bağlantı testi")
 
     while True:
         try:
-            current_status = check_account()
+            status = check_account()
 
-            print("CURRENT STATUS:", current_status)
+            print("CURRENT STATUS:", status)
             print("LAST STATUS:", last_status)
 
-            if current_status != last_status:
-
-                if current_status == "ACTIVE":
+            if status != last_status:
+                if status == "ACTIVE":
                     send_telegram(
-                        f"🟢 @{USERNAME} AKTİF!\n"
-                        "Hesap erişilebilir durumda."
+                        f"🟢 @{USERNAME} AKTİF!"
                     )
 
-                elif current_status == "FROZEN":
+                elif status == "FROZEN":
                     send_telegram(
-                        f"🔴 @{USERNAME} DONDURULMUŞ / ASKIYA ALINMIŞ!"
+                        f"🔴 @{USERNAME} DONDURULMUŞ!"
                     )
 
-                last_status = current_status
+                last_status = status
 
             else:
                 print("Durum değişmedi.")
 
         except Exception as e:
             print("MAIN ERROR:", str(e))
-            # Belirsiz durumlarda yanlış aktif/pasif bildirimi gönderilmez.
 
         time.sleep(CHECK_INTERVAL)
 
