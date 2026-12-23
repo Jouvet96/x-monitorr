@@ -1,16 +1,18 @@
+
 import os
 import time
 import requests
 import re
 from html import unescape
 
-USERNAME = os.getenv("USERNAME", "xndvjo").lstrip("@")
+USERNAME = os.getenv("USERNAME", "xndvjo").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
 CHECK_INTERVAL = 15
-
 last_status = None
+
+session = requests.Session()
 
 
 def send_telegram(message):
@@ -21,7 +23,7 @@ def send_telegram(message):
     try:
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
-        response = requests.post(
+        response = session.post(
             url,
             data={
                 "chat_id": CHAT_ID,
@@ -44,43 +46,46 @@ def check_account():
     if not USERNAME:
         raise ValueError("USERNAME tanımlanmamış!")
 
-    url = f"https://x.com/{USERNAME.lstrip('@')}"
     url = f"https://x.com/{USERNAME}"
 
     headers = {
-        "User-Agent": "Mozilla/5.0",
-@@ -16,27 +58,78 @@ def check_account():
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"
+    }
+
+    response = session.get(
+        url,
+        headers=headers,
         timeout=20
     )
 
-    if response.status_code == 403:
-        raise RuntimeError("X erişimi reddetti: HTTP 403")
     print("X HTTP STATUS:", response.status_code)
 
     if response.status_code != 200:
         raise RuntimeError(
             f"X profili yüklenemedi: HTTP {response.status_code}"
-            f"X kontrol edilemedi. HTTP: {response.status_code}"
         )
 
-    from html import unescape
-    import re
-
-    text = unescape(
     page_text = unescape(
         re.sub(r"<[^>]+>", " ", response.text)
     ).lower()
 
+    page_text = re.sub(r"\s+", " ", page_text)
+
     target_message = (
         "yalnızca onaylı takipçiler "
-        f"@{USERNAME.lstrip('@').lower()} hesabının gönderilerini görebilir"
         f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
     )
 
-    if target_message in text:
     if target_message in page_text:
+        print("KORUMA MESAJI BULUNDU!")
         return "ACTIVE"
 
+    print("KORUMA MESAJI BULUNAMADI!")
     return "PASSIVE"
 
 
@@ -129,6 +134,7 @@ def main():
                     f"⚠️ KONTROL EDİLEMEDİ\n\n"
                     f"@{USERNAME}\nHata: {str(e)}"
                 )
+
                 last_status = "UNKNOWN"
 
         print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
