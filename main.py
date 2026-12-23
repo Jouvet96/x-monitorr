@@ -65,10 +65,11 @@ def check_account():
 
     with sync_playwright() as p:
 
-        print("PLAYWRIGHT EXECUTABLE:", p.chromium.executable_path)
+        print("CHROMIUM:", p.chromium.executable_path)
 
         browser = p.chromium.launch(
             headless=True,
+            channel="chromium",
             args=[
                 "--no-sandbox",
                 "--disable-dev-shm-usage"
@@ -153,7 +154,6 @@ def main():
                     send_telegram(
                         f"🟢 HESAP AKTİF!\n@{USERNAME.lstrip('@')}"
                     )
-
                 else:
                     send_telegram(
                         f"🔴 HESAP PASİF!\n@{USERNAME.lstrip('@')}"
@@ -167,7 +167,10 @@ def main():
         except Exception as e:
             print("MAIN ERROR:", str(e))
 
-        print(f"{CHECK_INTERVAL} saniye sonra yeniden kontrol edilecek.")
+        print(
+            f"{CHECK_INTERVAL} saniye sonra yeniden kontrol edilecek."
+        )
+
         time.sleep(CHECK_INTERVAL)
 
 
