@@ -93,6 +93,15 @@ def check_account():
                 raise RuntimeError("X sayfasından yanıt alınamadı.")
 
             print("X HTTP STATUS:", response.status)
+            print("SON URL:", page.url)
+            print("SAYFA BAŞLIĞI:", page.title())
+
+            cookie_names = [
+                cookie["name"]
+                for cookie in context.cookies("https://x.com")
+            ]
+
+            print("OTURUM ÇEREZLERİ:", cookie_names)
 
             if response.status == 403:
                 raise RuntimeError("X erişimi reddetti: HTTP 403")
