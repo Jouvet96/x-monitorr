@@ -1,5 +1,9 @@
 
 import os
+
+# Tarayıcıyı Playwright paketinin kendi dizinine kur
+os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "0"
+
 import time
 import requests
 from playwright.sync_api import sync_playwright
@@ -65,11 +69,19 @@ def check_account():
 
     with sync_playwright() as p:
 
-        print("CHROMIUM:", p.chromium.executable_path)
+        executable = p.chromium.executable_path
+
+        print("CHROMIUM EXECUTABLE:", executable)
+        print("CHROMIUM DOSYASI VAR MI:", os.path.exists(executable))
+
+        if not os.path.exists(executable):
+            raise RuntimeError(
+                "Chromium dosyası bulunamadı. "
+                "Render Build Command kontrol edilmeli."
+            )
 
         browser = p.chromium.launch(
             headless=True,
-            channel="chromium",
             args=[
                 "--no-sandbox",
                 "--disable-dev-shm-usage"
@@ -124,6 +136,8 @@ def main():
     print("BOT STARTED")
     print("İZLENEN HESAP:", USERNAME)
     print("TARGET MESSAGE:", TARGET_MESSAGE)
+    print("PLAYWRIGHT BROWSERS PATH:",
+          os.environ["PLAYWRIGHT_BROWSERS_PATH"])
 
     send_telegram(
         "✅ BOT AKTİF!\n\n"
@@ -151,20 +165,27 @@ def main():
             elif status != last_status:
 
                 if status == "ACTIVE":
+
                     send_telegram(
-                        f"🟢 HESAP AKTİF!\n@{USERNAME.lstrip('@')}"
+                        "🟢 HESAP AKTİF!\n"
+                        f"@{USERNAME.lstrip('@')}"
                     )
+
                 else:
+
                     send_telegram(
-                        f"🔴 HESAP PASİF!\n@{USERNAME.lstrip('@')}"
+                        "🔴 HESAP PASİF!\n"
+                        f"@{USERNAME.lstrip('@')}"
                     )
 
                 last_status = status
 
             else:
+
                 print("Durum değişmedi.")
 
         except Exception as e:
+
             print("MAIN ERROR:", str(e))
 
         print(
