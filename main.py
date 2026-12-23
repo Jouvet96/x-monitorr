@@ -50,14 +50,17 @@ def check_account():
         )
 
         try:
-            page = browser.new_page(
+            context = browser.new_context(
                 locale="tr-TR",
+                viewport={"width": 1366, "height": 768},
                 user_agent=(
                     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                     "AppleWebKit/537.36 (KHTML, like Gecko) "
                     "Chrome/131.0.0.0 Safari/537.36"
                 )
             )
+
+            page = context.new_page()
 
             response = page.goto(
                 url,
@@ -68,12 +71,8 @@ def check_account():
             if response is None:
                 raise RuntimeError("X sayfasından yanıt alınamadı.")
 
-            print("X HTTP STATUS:", response.status)
-
-            if response.status != 200:
-                raise RuntimeError(
-                    f"X profili yüklenemedi: HTTP {response.status}"
-                )
+            status_code = response.status
+            print("X HTTP STATUS:", status_code)
 
             page.wait_for_timeout(5000)
 
@@ -84,9 +83,35 @@ def check_account():
                 f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
             )
 
+            # Koruma mesajı bulunduysa ACTIVE
             if target_message in page_text:
                 print("KORUMA MESAJI BULUNDU!")
                 return "ACTIVE"
+
+            # HTTP 403 veya diğer HTTP hatalarında
+            # mesaj bulunamaması PASİF anlamına gelmez.
+            if status_code != 200:
+                raise RuntimeError(
+                    f"X erişimi reddetti. HTTP {status_code}. "
+                    "Hesap durumu belirlenemedi."
+                )
+
+            if not page_text.strip():
+                raise RuntimeError("X sayfası boş döndü.")
+
+            # Giriş / erişim engeli varsa yanlış PASİF bildirme.
+            unavailable_markers = [
+                "log in to x",
+                "something went wrong",
+                "try again",
+                "rate limit exceeded",
+                "bu isteği tamamlayamıyoruz"
+            ]
+
+            if any(marker in page_text for marker in unavailable_markers):
+                raise RuntimeError(
+                    "X sayfası normal profil içeriğini göstermiyor."
+                )
 
             print("KORUMA MESAJI BULUNAMADI!")
             return "PASSIVE"
@@ -117,13 +142,13 @@ def main():
 
                 if current_status == "ACTIVE":
                     send_telegram(
-                        f"🟢 HESAP AKTİF\n\n"
+                        "🟢 HESAP AKTİF\n\n"
                         f"@{USERNAME} hesabının koruma mesajı bulundu."
                     )
 
                 else:
                     send_telegram(
-                        f"🔴 HESAP PASİF\n\n"
+                        "🔴 HESAP PASİF\n\n"
                         f"@{USERNAME} hesabının koruma mesajı bulunamadı."
                     )
 
@@ -137,12 +162,16 @@ def main():
 
             if last_status != "UNKNOWN":
                 send_telegram(
-                    f"⚠️ KONTROL EDİLEMEDİ\n\n"
+                    "⚠️ KONTROL EDİLEMEDİ\n\n"
                     f"@{USERNAME}\nHata: {str(e)}"
                 )
+
                 last_status = "UNKNOWN"
 
-        print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
+        print(
+            f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra."
+        )
+
         time.sleep(CHECK_INTERVAL)
 
 
