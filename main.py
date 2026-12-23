@@ -2,10 +2,13 @@
 import os
 import time
 import requests
-import re
-from html import unescape
+from playwright.sync_api import sync_playwright
 
-USERNAME = os.getenv("USERNAME", "xndvjo").lstrip("@")
+# =========================
+# AYARLAR
+# =========================
+
+USERNAME = os.getenv("USERNAME")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
@@ -13,12 +16,11 @@ CHECK_INTERVAL = 15
 
 last_status = None
 
+# =========================
+# TELEGRAM MESAJI
+# =========================
 
 def send_telegram(message):
-    if not BOT_TOKEN or not CHAT_ID:
-        print("HATA: BOT_TOKEN veya CHAT_ID eksik!")
-        return False
-
     try:
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
 
@@ -28,59 +30,94 @@ def send_telegram(message):
                 "chat_id": CHAT_ID,
                 "text": message
             },
-            timeout=20
+            timeout=15
         )
 
         print("TELEGRAM STATUS:", response.status_code)
         print("TELEGRAM RESPONSE:", response.text)
 
-        return response.ok and response.json().get("ok") is True
+        return response.status_code == 200
 
     except Exception as e:
         print("TELEGRAM ERROR:", str(e))
         return False
 
 
+# =========================
+# X HESAP KONTROLÜ
+# =========================
+
 def check_account():
+
     if not USERNAME:
         raise ValueError("USERNAME tanımlanmamış!")
 
-    url = f"https://x.com/{USERNAME}"
+    url = f"https://x.com/{USERNAME.lstrip('@')}"
 
-    headers = {
-        "User-Agent": "Mozilla/5.0",
-        "Accept-Language": "tr-TR,tr;q=0.9"
-    }
+    browser = None
 
-    response = requests.get(
-        url,
-        headers=headers,
-        timeout=20
-    )
+    try:
+        with sync_playwright() as p:
 
-    print("X HTTP STATUS:", response.status_code)
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox"]
+            )
 
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"X kontrol edilemedi. HTTP: {response.status_code}"
-        )
+            page = browser.new_page(locale="tr-TR")
 
-    page_text = unescape(
-        re.sub(r"<[^>]+>", " ", response.text)
-    ).lower()
+            response = page.goto(
+                url,
+                wait_until="domcontentloaded",
+                timeout=45000
+            )
 
-    target_message = (
-        "yalnızca onaylı takipçiler "
-        f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
-    )
+            if response is None:
+                raise RuntimeError("X sunucusundan yanıt alınamadı!")
 
-    if target_message in page_text:
-        return "ACTIVE"
+            print("X HTTP STATUS:", response.status)
 
-    return "PASSIVE"
+            if response.status != 200:
+                raise RuntimeError(
+                    f"X sayfası yüklenemedi: HTTP {response.status}"
+                )
 
+            page.wait_for_timeout(5000)
+
+            text = page.locator("body").inner_text().lower()
+
+            print("========== X SAYFA METNİ ==========")
+            print(text[:5000])
+            print("===================================")
+
+            target_message = (
+                "yalnızca onaylı takipçiler "
+                f"@{USERNAME.lstrip('@').lower()} "
+                "hesabının gönderilerini görebilir"
+            )
+
+            print("ARAMA MESAJI:", target_message)
+
+            found = target_message in text
+
+            print("KORUMA MESAJI BULUNDU:", found)
+
+            if found:
+                return "PASSIVE"
+
+            return "ACTIVE"
+
+    finally:
+        if browser:
+            browser.close()
+
+
+# =========================
+# ANA BOT
+# =========================
 
 def main():
+
     global last_status
 
     print("BOT STARTED")
@@ -88,46 +125,66 @@ def main():
 
     send_telegram(
         "✅ BOT AKTİF!\n\n"
-        f"İzlenen hesap: @{USERNAME}\n"
+        f"İzlenen hesap: @{USERNAME.lstrip('@')}\n"
         "İzleme sistemi başlatıldı."
     )
 
     while True:
+
         try:
-            current_status = check_account()
 
-            print("HESAP DURUMU:", current_status)
+            status = check_account()
 
-            if current_status != last_status:
+            print("HESAP DURUMU:", status)
 
-                if current_status == "ACTIVE":
+            if last_status is None:
+
+                last_status = status
+
+                if status == "ACTIVE":
+
                     send_telegram(
-                        f"🟢 HESAP AKTİF\n\n"
-                        f"@{USERNAME} hesabının koruma mesajı bulundu."
+                        f"🟢 HESAP AKTİF!\n\n"
+                        f"@{USERNAME.lstrip('@')} hesabı aktif."
                     )
 
-                elif current_status == "PASSIVE":
+                else:
+
                     send_telegram(
-                        f"🔴 HESAP PASİF\n\n"
-                        f"@{USERNAME} hesabının koruma mesajı bulunamadı."
+                        f"🔴 HESAP PASİF!\n\n"
+                        f"@{USERNAME.lstrip('@')} hesabının koruma mesajı bulundu."
                     )
 
-                last_status = current_status
+            elif status != last_status:
+
+                last_status = status
+
+                if status == "ACTIVE":
+
+                    send_telegram(
+                        f"🟢 HESAP AKTİF!\n\n"
+                        f"@{USERNAME.lstrip('@')} hesabı artık aktif."
+                    )
+
+                else:
+
+                    send_telegram(
+                        f"🔴 HESAP PASİF!\n\n"
+                        f"@{USERNAME.lstrip('@')} hesabı artık pasif."
+                    )
 
             else:
+
                 print("Durum değişmedi.")
 
         except Exception as e:
+
             print("MAIN ERROR:", str(e))
 
-            if last_status != "UNKNOWN":
-                send_telegram(
-                    f"⚠️ KONTROL EDİLEMEDİ\n\n"
-                    f"@{USERNAME}\nHata: {str(e)}"
-                )
-                last_status = "UNKNOWN"
+        print(
+            f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra."
+        )
 
-        print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
         time.sleep(CHECK_INTERVAL)
 
 
