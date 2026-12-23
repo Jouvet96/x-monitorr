@@ -20,16 +20,11 @@ def send_telegram(message):
     try:
         response = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            data={
-                "chat_id": CHAT_ID,
-                "text": message
-            },
+            data={"chat_id": CHAT_ID, "text": message},
             timeout=20
         )
-
         print("TELEGRAM STATUS:", response.status_code)
         print("TELEGRAM RESPONSE:", response.text)
-
         return response.ok and response.json().get("ok") is True
 
     except Exception as e:
@@ -41,7 +36,7 @@ def check_account():
     if not USERNAME:
         raise ValueError("USERNAME tanımlanmamış!")
 
-    url = f"https://x.com/{USERNAME}"
+    profile_url = f"https://x.com/{USERNAME}"
 
     with sync_playwright() as p:
         browser = p.chromium.launch(
@@ -62,8 +57,20 @@ def check_account():
 
             page = context.new_page()
 
+            # Önce X ana sayfasını aç
+            try:
+                page.goto(
+                    "https://x.com/",
+                    wait_until="domcontentloaded",
+                    timeout=30000
+                )
+                page.wait_for_timeout(3000)
+            except Exception as e:
+                print("ANA SAYFA UYARISI:", str(e))
+
+            # Ardından profil sayfasına git
             response = page.goto(
-                url,
+                profile_url,
                 wait_until="domcontentloaded",
                 timeout=45000
             )
@@ -71,10 +78,9 @@ def check_account():
             if response is None:
                 raise RuntimeError("X sayfasından yanıt alınamadı.")
 
-            status_code = response.status
-            print("X HTTP STATUS:", status_code)
+            print("X HTTP STATUS:", response.status)
 
-            page.wait_for_timeout(5000)
+            page.wait_for_timeout(7000)
 
             page_text = page.locator("body").inner_text().lower()
 
@@ -83,35 +89,27 @@ def check_account():
                 f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
             )
 
-            # Koruma mesajı bulunduysa ACTIVE
             if target_message in page_text:
                 print("KORUMA MESAJI BULUNDU!")
                 return "ACTIVE"
 
-            # HTTP 403 veya diğer HTTP hatalarında
-            # mesaj bulunamaması PASİF anlamına gelmez.
-            if status_code != 200:
+            if response.status != 200:
                 raise RuntimeError(
-                    f"X erişimi reddetti. HTTP {status_code}. "
-                    "Hesap durumu belirlenemedi."
+                    f"X erişimi reddetti: HTTP {response.status}"
                 )
 
             if not page_text.strip():
                 raise RuntimeError("X sayfası boş döndü.")
 
-            # Giriş / erişim engeli varsa yanlış PASİF bildirme.
             unavailable_markers = [
-                "log in to x",
                 "something went wrong",
                 "try again",
-                "rate limit exceeded",
+                "log in to x",
                 "bu isteği tamamlayamıyoruz"
             ]
 
-            if any(marker in page_text for marker in unavailable_markers):
-                raise RuntimeError(
-                    "X sayfası normal profil içeriğini göstermiyor."
-                )
+            if any(x in page_text for x in unavailable_markers):
+                raise RuntimeError("X profil içeriği yüklenemedi.")
 
             print("KORUMA MESAJI BULUNAMADI!")
             return "PASSIVE"
@@ -139,17 +137,15 @@ def main():
             print("HESAP DURUMU:", current_status)
 
             if current_status != last_status:
-
                 if current_status == "ACTIVE":
                     send_telegram(
-                        "🟢 HESAP AKTİF\n\n"
-                        f"@{USERNAME} hesabının koruma mesajı bulundu."
+                        f"🟢 HESAP AKTİF\n\n"
+                        f"@{USERNAME} koruma mesajı bulundu."
                     )
-
                 else:
                     send_telegram(
-                        "🔴 HESAP PASİF\n\n"
-                        f"@{USERNAME} hesabının koruma mesajı bulunamadı."
+                        f"🔴 HESAP PASİF\n\n"
+                        f"@{USERNAME} koruma mesajı bulunamadı."
                     )
 
                 last_status = current_status
@@ -162,16 +158,12 @@ def main():
 
             if last_status != "UNKNOWN":
                 send_telegram(
-                    "⚠️ KONTROL EDİLEMEDİ\n\n"
+                    f"⚠️ KONTROL EDİLEMEDİ\n\n"
                     f"@{USERNAME}\nHata: {str(e)}"
                 )
-
                 last_status = "UNKNOWN"
 
-        print(
-            f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra."
-        )
-
+        print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
         time.sleep(CHECK_INTERVAL)
 
 
