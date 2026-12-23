@@ -14,9 +14,6 @@ from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeo
 USERNAME = os.getenv("USERNAME")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
-
-# X çerezlerini Render Environment Variables
-# bölümünde X_COOKIES değişkenine ekle.
 X_COOKIES = os.getenv("X_COOKIES", "")
 
 CHECK_INTERVAL = 15
@@ -27,7 +24,7 @@ session = requests.Session()
 
 
 # =====================================
-# TELEGRAM MESAJI
+# TELEGRAM
 # =====================================
 
 def send_telegram(message):
@@ -53,7 +50,7 @@ def send_telegram(message):
 
 
 # =====================================
-# X ÇEREZLERİNİ YÜKLE
+# X ÇEREZLERİ
 # =====================================
 
 def load_x_cookies(context):
@@ -95,6 +92,7 @@ def load_x_cookies(context):
         if valid_cookies:
             context.add_cookies(valid_cookies)
             print("X OTURUM ÇEREZLERİ YÜKLENDİ!")
+
         else:
             print("GEÇERLİ X ÇEREZİ BULUNAMADI!")
 
@@ -103,7 +101,7 @@ def load_x_cookies(context):
 
 
 # =====================================
-# X HESAP DURUMU KONTROLÜ
+# X HESAP KONTROLÜ
 # =====================================
 
 def check_account(page):
@@ -141,9 +139,7 @@ def check_account(page):
 
     print("SAYFA BEKLEME TAMAMLANDI")
 
-    title = page.title()
-
-    print("SAYFA BAŞLIĞI:", repr(title))
+    print("SAYFA BAŞLIĞI:", repr(page.title()))
 
     body_text = page.locator("body").inner_text(
         timeout=15000
@@ -151,30 +147,27 @@ def check_account(page):
 
     body_lower = body_text.lower()
 
+    print("HTML UZUNLUĞU:", len(page.content()))
     print("BODY UZUNLUĞU:", len(body_text))
     print("BODY ÖRNEĞİ:", repr(body_text[:1200]))
 
-    # Profilin gerçekten yüklendiğini doğrula.
-    if (
-        f"@{username}" not in body_lower
-        or username not in page.url.lower()
-    ):
+    # Profil doğrulama
+    if f"@{username}" not in body_lower:
         raise RuntimeError(
-            "Profil içeriği doğrulanamadı. "
-            "Hesap durumu belirlenemedi."
+            "Profil içeriği doğrulanamadı."
         )
 
     print("PROFİL İÇERİĞİ DOĞRULANDI.")
 
-    # X'in korumalı hesap mesajları.
-    target_messages = [
-        "bu gönderiler korumalı",
-        "adlı kişinin gönderilerini yalnızca onaylı takipçileri görebilir",
-        "gönderilerini yalnızca onaylı takipçileri görebilir",
-        "yalnızca onaylı takipçiler"
-    ]
+    # =================================
+    # KORUMALI HESAP KONTROLÜ
+    # =================================
 
-    if any(message in body_lower for message in target_messages):
+    target_message = "bu gönderiler korumalı"
+
+    print("KORUMA METNİ KONTROL EDİLİYOR...")
+
+    if target_message in body_lower:
 
         print("KORUMA MESAJI BULUNDU!")
 
@@ -242,7 +235,6 @@ def main():
 
                     print("HESAP DURUMU:", status)
 
-                    # İlk kontrol veya durum değişikliği.
                     if status != last_status:
 
                         if status == "ACTIVE":
@@ -250,7 +242,7 @@ def main():
                             message = (
                                 "🟢 HESAP AKTİF\n\n"
                                 f"@{USERNAME.lstrip('@')} "
-                                "korumalı hesap olarak algılandı."
+                                "hesabında koruma mesajı bulundu."
                             )
 
                         else:
@@ -287,15 +279,12 @@ def main():
         finally:
 
             if browser is not None:
-                try:
-                    browser.close()
-                    print("CHROMIUM KAPATILDI.")
-                except Exception as e:
-                    print("BROWSER CLOSE ERROR:", str(e))
+                browser.close()
+                print("CHROMIUM KAPATILDI.")
 
 
 # =====================================
-# PROGRAMI BAŞLAT
+# BAŞLAT
 # =====================================
 
 if __name__ == "__main__":
