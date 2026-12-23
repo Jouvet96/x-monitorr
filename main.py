@@ -14,10 +14,6 @@ CHAT_ID = os.getenv("CHAT_ID", "").strip()
 
 CHECK_INTERVAL = 15
 
-PLAYWRIGHT_BROWSERS_PATH = "/opt/render/project/.cache/ms-playwright"
-os.environ["PLAYWRIGHT_BROWSERS_PATH"] = PLAYWRIGHT_BROWSERS_PATH
-
-# Kullanıcı adına göre otomatik koruma mesajı
 TARGET_MESSAGE = (
     f"yalnızca onaylı takipçiler "
     f"@{USERNAME.lstrip('@')} hesabının gönderilerini görebilir"
@@ -27,7 +23,7 @@ last_status = None
 
 
 # ==================================
-# TELEGRAM MESAJI
+# TELEGRAM
 # ==================================
 
 def send_telegram(message):
@@ -57,7 +53,7 @@ def send_telegram(message):
 
 
 # ==================================
-# X HESABI KONTROLÜ
+# X HESAP KONTROLÜ
 # ==================================
 
 def check_account():
@@ -79,9 +75,7 @@ def check_account():
 
         try:
 
-            page = browser.new_page(
-                locale="tr-TR"
-            )
+            page = browser.new_page(locale="tr-TR")
 
             response = page.goto(
                 url,
@@ -108,11 +102,9 @@ def check_account():
             if TARGET_MESSAGE in text:
 
                 print("KORUMA MESAJI BULUNDU!")
-
                 return "ACTIVE"
 
             print("KORUMA MESAJI BULUNAMADI!")
-
             return "PASSIVE"
 
         finally:
@@ -129,7 +121,6 @@ def main():
 
     print("BOT STARTED")
     print("İZLENEN HESAP:", USERNAME)
-    print("PLAYWRIGHT PATH:", PLAYWRIGHT_BROWSERS_PATH)
     print("TARGET MESSAGE:", TARGET_MESSAGE)
 
     send_telegram(
