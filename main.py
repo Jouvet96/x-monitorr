@@ -1,126 +1,135 @@
-
 import os
 import time
 import requests
+import re
+from html import unescape
 
-USERNAME = os.getenv("USERNAME")
+USERNAME = os.getenv("USERNAME", "xndvjo").lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
-X_BEARER_TOKEN = os.getenv("X_BEARER_TOKEN")
 
 CHECK_INTERVAL = 15
-last_status = None
 
-session = requests.Session()
+last_status = None
 
 
 def send_telegram(message):
+    if not BOT_TOKEN or not CHAT_ID:
+        print("HATA: BOT_TOKEN veya CHAT_ID eksik!")
+        return False
+
     try:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+
         response = requests.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+            url,
             data={
                 "chat_id": CHAT_ID,
                 "text": message
             },
-            timeout=15
+            timeout=20
         )
 
         print("TELEGRAM STATUS:", response.status_code)
         print("TELEGRAM RESPONSE:", response.text)
 
-        return response.ok
+        return response.ok and response.json().get("ok") is True
 
-    except requests.RequestException as e:
-        print("TELEGRAM ERROR:", e)
+    except Exception as e:
+        print("TELEGRAM ERROR:", str(e))
         return False
 
 
 def check_account():
-    username = USERNAME.lstrip("@")
+    if not USERNAME:
+        raise ValueError("USERNAME tanımlanmamış!")
 
-    url = (
-        "https://api.x.com/2/users/by/username/"
-        f"{username}"
-    )
+    url = f"https://x.com/{USERNAME.lstrip('@')}"
+    url = f"https://x.com/{USERNAME}"
 
     headers = {
-        "Authorization": f"Bearer {X_BEARER_TOKEN}"
-    }
-
-    params = {
-        "user.fields": "protected"
-    }
-
-    response = session.get(
-        url,
-        headers=headers,
-        params=params,
+        "User-Agent": "Mozilla/5.0",
+@@ -16,27 +58,78 @@ def check_account():
         timeout=20
     )
 
-    print("X API STATUS:", response.status_code)
+    if response.status_code == 403:
+        raise RuntimeError("X erişimi reddetti: HTTP 403")
+    print("X HTTP STATUS:", response.status_code)
 
     if response.status_code != 200:
         raise RuntimeError(
-            f"X API hatası: {response.status_code} "
-            f"{response.text[:500]}"
+            f"X profili yüklenemedi: HTTP {response.status_code}"
+            f"X kontrol edilemedi. HTTP: {response.status_code}"
         )
 
-    data = response.json().get("data")
+    from html import unescape
+    import re
 
-    if not data or "protected" not in data:
-        raise RuntimeError(
-            "X API koruma durumu bilgisini döndürmedi."
-        )
+    text = unescape(
+    page_text = unescape(
+        re.sub(r"<[^>]+>", " ", response.text)
+    ).lower()
 
-    print("X PROTECTED:", data["protected"])
+    target_message = (
+        "yalnızca onaylı takipçiler "
+        f"@{USERNAME.lstrip('@').lower()} hesabının gönderilerini görebilir"
+        f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
+    )
 
-    return "PASSIVE" if data["protected"] else "ACTIVE"
+    if target_message in text:
+    if target_message in page_text:
+        return "ACTIVE"
+
+    return "PASSIVE"
 
 
 def main():
     global last_status
 
-    if not all([USERNAME, BOT_TOKEN, CHAT_ID, X_BEARER_TOKEN]):
-        raise ValueError("Gerekli environment değişkenleri eksik!")
-
-    username = USERNAME.lstrip("@")
-
     print("BOT STARTED")
-    print("İZLENEN HESAP:", username)
+    print("İZLENEN HESAP:", USERNAME)
 
     send_telegram(
-        f"✅ BOT AKTİF!\n\n"
-        f"İzlenen hesap: @{username}\n"
+        "✅ BOT AKTİF!\n\n"
+        f"İzlenen hesap: @{USERNAME}\n"
         "İzleme sistemi başlatıldı."
     )
 
     while True:
         try:
-            status = check_account()
+            current_status = check_account()
 
-            print("HESAP DURUMU:", status)
+            print("HESAP DURUMU:", current_status)
 
-            if status != last_status:
-                last_status = status
+            if current_status != last_status:
 
-                if status == "PASSIVE":
+                if current_status == "ACTIVE":
                     send_telegram(
-                        f"🔴 HESAP PASİF!\n\n"
-                        f"@{username} korumalı hesap."
+                        f"🟢 HESAP AKTİF\n\n"
+                        f"@{USERNAME} hesabının koruma mesajı bulundu."
                     )
-                else:
+
+                elif current_status == "PASSIVE":
                     send_telegram(
-                        f"🟢 HESAP AKTİF!\n\n"
-                        f"@{username} herkese açık."
+                        f"🔴 HESAP PASİF\n\n"
+                        f"@{USERNAME} hesabının koruma mesajı bulunamadı."
                     )
+
+                last_status = current_status
 
             else:
                 print("Durum değişmedi.")
 
         except Exception as e:
-            print("KONTROL HATASI:", str(e))
-            print("Önceki hesap durumu korundu.")
+            print("MAIN ERROR:", str(e))
+
+            if last_status != "UNKNOWN":
+                send_telegram(
+                    f"⚠️ KONTROL EDİLEMEDİ\n\n"
+                    f"@{USERNAME}\nHata: {str(e)}"
+                )
+                last_status = "UNKNOWN"
 
         print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
         time.sleep(CHECK_INTERVAL)
