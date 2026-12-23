@@ -8,6 +8,9 @@ USERNAME = os.getenv("USERNAME", "xndvjo").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
+X_AUTH_TOKEN = os.getenv("X_AUTH_TOKEN")
+X_CT0 = os.getenv("X_CT0")
+
 CHECK_INTERVAL = 15
 last_status = None
 
@@ -23,8 +26,10 @@ def send_telegram(message):
             data={"chat_id": CHAT_ID, "text": message},
             timeout=20
         )
+
         print("TELEGRAM STATUS:", response.status_code)
         print("TELEGRAM RESPONSE:", response.text)
+
         return response.ok and response.json().get("ok") is True
 
     except Exception as e:
@@ -35,6 +40,9 @@ def send_telegram(message):
 def check_account():
     if not USERNAME:
         raise ValueError("USERNAME tanımlanmamış!")
+
+    if not X_AUTH_TOKEN or not X_CT0:
+        raise RuntimeError("X oturum bilgileri eksik!")
 
     profile_url = f"https://x.com/{USERNAME}"
 
@@ -47,28 +55,34 @@ def check_account():
         try:
             context = browser.new_context(
                 locale="tr-TR",
-                viewport={"width": 1366, "height": 768},
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/131.0.0.0 Safari/537.36"
-                )
+                viewport={"width": 1366, "height": 768}
             )
+
+            context.add_cookies([
+                {
+                    "name": "auth_token",
+                    "value": X_AUTH_TOKEN,
+                    "domain": ".x.com",
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": True,
+                    "sameSite": "Lax"
+                },
+                {
+                    "name": "ct0",
+                    "value": X_CT0,
+                    "domain": ".x.com",
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": False,
+                    "sameSite": "Lax"
+                }
+            ])
+
+            print("X OTURUM ÇEREZLERİ YÜKLENDİ!")
 
             page = context.new_page()
 
-            # Önce X ana sayfasını aç
-            try:
-                page.goto(
-                    "https://twitter.com/",
-                    wait_until="domcontentloaded",
-                    timeout=30000
-                )
-                page.wait_for_timeout(3000)
-            except Exception as e:
-                print("ANA SAYFA UYARISI:", str(e))
-
-            # Ardından profil sayfasına git
             response = page.goto(
                 profile_url,
                 wait_until="domcontentloaded",
@@ -80,9 +94,20 @@ def check_account():
 
             print("X HTTP STATUS:", response.status)
 
+            if response.status == 403:
+                raise RuntimeError("X erişimi reddetti: HTTP 403")
+
+            if response.status != 200:
+                raise RuntimeError(
+                    f"X beklenmeyen HTTP yanıtı: {response.status}"
+                )
+
             page.wait_for_timeout(7000)
 
             page_text = page.locator("body").inner_text().lower()
+
+            if not page_text.strip():
+                raise RuntimeError("X sayfası boş döndü.")
 
             target_message = (
                 "yalnızca onaylı takipçiler "
@@ -93,23 +118,16 @@ def check_account():
                 print("KORUMA MESAJI BULUNDU!")
                 return "ACTIVE"
 
-            if response.status != 200:
-                raise RuntimeError(
-                    f"X erişimi reddetti: HTTP {response.status}"
-                )
-
-            if not page_text.strip():
-                raise RuntimeError("X sayfası boş döndü.")
-
             unavailable_markers = [
                 "something went wrong",
                 "try again",
                 "log in to x",
-                "bu isteği tamamlayamıyoruz"
+                "bu isteği tamamlayamıyoruz",
+                "something unexpected happened"
             ]
 
-            if any(x in page_text for x in unavailable_markers):
-                raise RuntimeError("X profil içeriği yüklenemedi.")
+            if any(marker in page_text for marker in unavailable_markers):
+                raise RuntimeError("X profil içeriği doğrulanamadı.")
 
             print("KORUMA MESAJI BULUNAMADI!")
             return "PASSIVE"
@@ -137,12 +155,14 @@ def main():
             print("HESAP DURUMU:", current_status)
 
             if current_status != last_status:
+
                 if current_status == "ACTIVE":
                     send_telegram(
                         f"🟢 HESAP AKTİF\n\n"
                         f"@{USERNAME} koruma mesajı bulundu."
                     )
-                else:
+
+                elif current_status == "PASSIVE":
                     send_telegram(
                         f"🔴 HESAP PASİF\n\n"
                         f"@{USERNAME} koruma mesajı bulunamadı."
@@ -161,6 +181,7 @@ def main():
                     f"⚠️ KONTROL EDİLEMEDİ\n\n"
                     f"@{USERNAME}\nHata: {str(e)}"
                 )
+
                 last_status = "UNKNOWN"
 
         print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
