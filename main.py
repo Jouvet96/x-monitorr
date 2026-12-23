@@ -1,351 +1,301 @@
 
 import os
 import time
-import re
-import unicodedata
+import json
 import requests
-import traceback
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 
 # =====================================
 # AYARLAR
 # =====================================
 
-USERNAME = (os.getenv("USERNAME") or "").strip().lstrip("@")
+USERNAME = os.getenv("USERNAME")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
-X_AUTH_TOKEN = os.getenv("X_AUTH_TOKEN")
-X_CT0 = os.getenv("X_CT0")
+# X çerezlerini Render Environment Variables
+# bölümünde X_COOKIES değişkenine ekle.
+X_COOKIES = os.getenv("X_COOKIES", "")
 
 CHECK_INTERVAL = 15
 
 last_status = None
 
-
-def log(*args):
-    print(*args, flush=True)
+session = requests.Session()
 
 
 # =====================================
-# METİN NORMALİZASYONU
-# =====================================
-
-def normalize(text):
-    text = unicodedata.normalize("NFKC", text)
-    text = text.casefold()
-    text = re.sub(r"\s+", " ", text)
-    return text.strip()
-
-
-# =====================================
-# TELEGRAM
+# TELEGRAM MESAJI
 # =====================================
 
 def send_telegram(message):
 
-    if not BOT_TOKEN or not CHAT_ID:
-        log("TELEGRAM TOKEN VEYA CHAT ID EKSİK!")
-        return False
-
     try:
-        response = requests.post(
+        response = session.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
             data={
                 "chat_id": CHAT_ID,
                 "text": message
             },
-            timeout=20
+            timeout=15
         )
 
-        log("TELEGRAM STATUS:", response.status_code)
-        log("TELEGRAM RESPONSE:", response.text)
+        print("TELEGRAM STATUS:", response.status_code)
+        print("TELEGRAM RESPONSE:", response.text)
 
-        return (
-            response.ok
-            and response.json().get("ok") is True
-        )
+        return response.status_code == 200
 
     except Exception as e:
-        log("TELEGRAM ERROR:", str(e))
+        print("TELEGRAM ERROR:", str(e))
         return False
 
 
 # =====================================
-# X HESAP KONTROLÜ
+# X ÇEREZLERİNİ YÜKLE
 # =====================================
 
-def check_account():
+def load_x_cookies(context):
 
-    if not USERNAME:
-        raise RuntimeError("USERNAME eksik!")
-
-    if not X_AUTH_TOKEN or not X_CT0:
-        raise RuntimeError("X oturum bilgileri eksik!")
-
-    profile_url = f"https://x.com/{USERNAME}"
-
-    browser = None
+    if not X_COOKIES:
+        print("X ÇEREZLERİ TANIMLANMAMIŞ!")
+        return
 
     try:
 
-        with sync_playwright() as p:
+        cookies_data = json.loads(X_COOKIES)
 
-            log("CHROMIUM BAŞLATILIYOR...")
+        if isinstance(cookies_data, dict):
+            cookies_data = cookies_data.get("cookies", [])
 
-            browser = p.chromium.launch(
-                headless=True,
-                args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-gpu",
-                    "--disable-background-networking"
-                ]
-            )
+        if not isinstance(cookies_data, list):
+            raise ValueError("Çerez formatı geçersiz.")
 
-            log("CHROMIUM BAŞLATILDI.")
+        valid_cookies = []
 
-            context = browser.new_context(
-                locale="tr-TR",
-                viewport={
-                    "width": 1366,
-                    "height": 768
-                }
-            )
+        for cookie in cookies_data:
 
-            context.add_cookies([
-                {
-                    "name": "auth_token",
-                    "value": X_AUTH_TOKEN,
-                    "domain": ".x.com",
-                    "path": "/",
-                    "secure": True,
-                    "httpOnly": True,
-                    "sameSite": "Lax"
-                },
-                {
-                    "name": "ct0",
-                    "value": X_CT0,
-                    "domain": ".x.com",
-                    "path": "/",
-                    "secure": True,
-                    "httpOnly": False,
-                    "sameSite": "Lax"
-                }
-            ])
+            if not isinstance(cookie, dict):
+                continue
 
-            log("X OTURUM ÇEREZLERİ YÜKLENDİ!")
+            if "name" not in cookie or "value" not in cookie:
+                continue
 
-            page = context.new_page()
+            cookie = cookie.copy()
 
-            page.on(
-                "pageerror",
-                lambda error: log("PAGE ERROR:", str(error))
-            )
+            if not cookie.get("domain"):
+                cookie["domain"] = ".x.com"
 
-            page.on(
-                "crash",
-                lambda: log("PAGE CRASH!")
-            )
+            if not cookie.get("path"):
+                cookie["path"] = "/"
 
-            log("X SAYFASI AÇILIYOR...")
+            valid_cookies.append(cookie)
 
-            response = page.goto(
-                profile_url,
-                wait_until="domcontentloaded",
-                timeout=45000
-            )
+        if valid_cookies:
+            context.add_cookies(valid_cookies)
+            print("X OTURUM ÇEREZLERİ YÜKLENDİ!")
+        else:
+            print("GEÇERLİ X ÇEREZİ BULUNAMADI!")
 
-            if response is None:
-                raise RuntimeError("X yanıt vermedi.")
-
-            log("X HTTP STATUS:", response.status)
-            log("SON URL:", page.url)
-
-            if response.status != 200:
-                raise RuntimeError(
-                    f"X HTTP HATASI: {response.status}"
-                )
-
-            log("SAYFA BEKLEME AŞAMASINA GIRILDI")
-
-            page.wait_for_timeout(5000)
-
-            log("SAYFA BEKLEME TAMAMLANDI")
-
-            title = page.title()
-            html = page.content()
-
-            body = page.locator("body").inner_text(
-                timeout=15000
-            )
-
-            log("SAYFA BAŞLIĞI:", repr(title))
-            log("HTML UZUNLUĞU:", len(html))
-            log("BODY UZUNLUĞU:", len(body))
-            log("BODY ÖRNEĞİ:", repr(body[:2000]))
-
-            text = normalize(body)
-
-            if not text:
-                raise RuntimeError(
-                    "X sayfası boş döndü."
-                )
-
-            # Koruma mesajı
-
-            protection_phrases = [
-                "yalnızca onaylı takipçiler",
-                "yalnızca onaylanmış takipçiler",
-                "only approved followers",
-                "only confirmed followers"
-            ]
-
-            protection_endings = [
-                "gönderilerini görebilir",
-                "gönderilerini görüntüleyebilir",
-                "can see their posts",
-                "can view their posts"
-            ]
-
-            if (
-                any(x in text for x in protection_phrases)
-                and
-                any(x in text for x in protection_endings)
-            ):
-
-                log("KORUMA MESAJI BULUNDU!")
-
-                return "ACTIVE"
-
-            # Hata sayfası
-
-            error_markers = [
-                "something went wrong",
-                "try again",
-                "log in to x",
-                "bu isteği tamamlayamıyoruz",
-                "something unexpected happened"
-            ]
-
-            if any(x in text for x in error_markers):
-                raise RuntimeError(
-                    "X hata veya giriş ekranı gösteriyor."
-                )
-
-            # Profil doğrulama
-
-            profile_markers = [
-                "gönderiler",
-                "yanıtlar",
-                "medya",
-                "beğeniler",
-                "posts",
-                "replies",
-                "media",
-                "likes"
-            ]
-
-            if not any(x in text for x in profile_markers):
-                raise RuntimeError(
-                    "Profil doğrulanamadı."
-                )
-
-            log("PROFİL İÇERİĞİ DOĞRULANDI.")
-            log("KORUMA MESAJI BULUNAMADI.")
-
-            return "PASSIVE"
-
-    except Exception:
-        log("X KONTROL HATASI:")
-        log(traceback.format_exc())
-        raise
-
-    finally:
-
-        if browser:
-            try:
-                browser.close()
-                log("CHROMIUM KAPATILDI.")
-            except Exception as e:
-                log("BROWSER CLOSE ERROR:", str(e))
+    except Exception as e:
+        print("COOKIE ERROR:", str(e))
 
 
 # =====================================
-# ANA BOT
+# X HESAP DURUMU KONTROLÜ
+# =====================================
+
+def check_account(page):
+
+    if not USERNAME:
+        raise ValueError("USERNAME tanımlanmamış!")
+
+    username = USERNAME.lstrip("@").lower()
+
+    url = f"https://x.com/{username}"
+
+    print("YENİ KONTROL BAŞLIYOR...")
+    print("X SAYFASI AÇILIYOR...")
+
+    response = page.goto(
+        url,
+        wait_until="domcontentloaded",
+        timeout=45000
+    )
+
+    if response is None:
+        raise RuntimeError("X sayfasından yanıt alınamadı.")
+
+    print("X HTTP STATUS:", response.status)
+    print("SON URL:", page.url)
+
+    if response.status != 200:
+        raise RuntimeError(
+            f"X erişim hatası: HTTP {response.status}"
+        )
+
+    print("SAYFA BEKLEME AŞAMASINA GIRILDI")
+
+    page.wait_for_timeout(5000)
+
+    print("SAYFA BEKLEME TAMAMLANDI")
+
+    title = page.title()
+
+    print("SAYFA BAŞLIĞI:", repr(title))
+
+    body_text = page.locator("body").inner_text(
+        timeout=15000
+    )
+
+    body_lower = body_text.lower()
+
+    print("BODY UZUNLUĞU:", len(body_text))
+    print("BODY ÖRNEĞİ:", repr(body_text[:1200]))
+
+    # Profilin gerçekten yüklendiğini doğrula.
+    if (
+        f"@{username}" not in body_lower
+        or username not in page.url.lower()
+    ):
+        raise RuntimeError(
+            "Profil içeriği doğrulanamadı. "
+            "Hesap durumu belirlenemedi."
+        )
+
+    print("PROFİL İÇERİĞİ DOĞRULANDI.")
+
+    # X'in korumalı hesap mesajları.
+    target_messages = [
+        "bu gönderiler korumalı",
+        "adlı kişinin gönderilerini yalnızca onaylı takipçileri görebilir",
+        "gönderilerini yalnızca onaylı takipçileri görebilir",
+        "yalnızca onaylı takipçiler"
+    ]
+
+    if any(message in body_lower for message in target_messages):
+
+        print("KORUMA MESAJI BULUNDU!")
+
+        return "ACTIVE"
+
+    print("KORUMA MESAJI BULUNAMADI.")
+
+    return "PASSIVE"
+
+
+# =====================================
+# ANA PROGRAM
 # =====================================
 
 def main():
 
     global last_status
 
-    log("BOT STARTED")
-    log("İZLENEN HESAP:", USERNAME)
-    log("KONTROL ARALIĞI:", CHECK_INTERVAL)
+    if not BOT_TOKEN:
+        raise ValueError("BOT_TOKEN tanımlanmamış!")
+
+    if not CHAT_ID:
+        raise ValueError("CHAT_ID tanımlanmamış!")
+
+    if not USERNAME:
+        raise ValueError("USERNAME tanımlanmamış!")
+
+    print("BOT STARTED")
+    print("İZLENEN HESAP:", USERNAME)
 
     send_telegram(
         "✅ BOT AKTİF!\n\n"
-        f"İzlenen hesap: @{USERNAME}\n"
+        f"İzlenen hesap: @{USERNAME.lstrip('@')}\n"
         "İzleme sistemi başlatıldı."
     )
 
-    while True:
+    with sync_playwright() as p:
+
+        browser = None
 
         try:
 
-            log("YENİ KONTROL BAŞLIYOR...")
+            print("CHROMIUM BAŞLATILIYOR...")
 
-            current_status = check_account()
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox"]
+            )
 
-            log("HESAP DURUMU:", current_status)
+            print("CHROMIUM BAŞLATILDI.")
 
-            if current_status != last_status:
+            context = browser.new_context(
+                locale="tr-TR"
+            )
 
-                if current_status == "ACTIVE":
+            load_x_cookies(context)
 
-                    send_telegram(
-                        "🟢 HESAP AKTİF\n\n"
-                        f"@{USERNAME} koruma mesajı bulundu."
-                    )
+            page = context.new_page()
 
-                elif current_status == "PASSIVE":
+            while True:
 
-                    send_telegram(
-                        "🔴 HESAP PASİF\n\n"
-                        f"@{USERNAME} koruma mesajı bulunamadı."
-                    )
+                try:
 
-                last_status = current_status
+                    status = check_account(page)
 
-            else:
+                    print("HESAP DURUMU:", status)
 
-                log("Durum değişmedi.")
+                    # İlk kontrol veya durum değişikliği.
+                    if status != last_status:
 
-        except Exception as e:
+                        if status == "ACTIVE":
 
-            log("MAIN ERROR:", str(e))
+                            message = (
+                                "🟢 HESAP AKTİF\n\n"
+                                f"@{USERNAME.lstrip('@')} "
+                                "korumalı hesap olarak algılandı."
+                            )
 
-            if last_status != "UNKNOWN":
+                        else:
 
-                send_telegram(
-                    "⚠️ KONTROL EDİLEMEDİ\n\n"
-                    f"@{USERNAME}\n"
-                    f"Hata: {str(e)}"
+                            message = (
+                                "🔴 HESAP PASİF\n\n"
+                                f"@{USERNAME.lstrip('@')} "
+                                "koruma mesajı bulunamadı."
+                            )
+
+                        send_telegram(message)
+
+                        last_status = status
+
+                    else:
+
+                        print("Durum değişmedi.")
+
+                except PlaywrightTimeoutError as e:
+
+                    print("PLAYWRIGHT TIMEOUT:", str(e))
+
+                except Exception as e:
+
+                    print("MAIN ERROR:", str(e))
+                    print("Hesap durumu korunuyor.")
+
+                print(
+                    f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra."
                 )
 
-                last_status = "UNKNOWN"
+                time.sleep(CHECK_INTERVAL)
 
-        log(
-            f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra."
-        )
+        finally:
 
-        time.sleep(CHECK_INTERVAL)
+            if browser is not None:
+                try:
+                    browser.close()
+                    print("CHROMIUM KAPATILDI.")
+                except Exception as e:
+                    print("BROWSER CLOSE ERROR:", str(e))
 
 
 # =====================================
-# BAŞLAT
+# PROGRAMI BAŞLAT
 # =====================================
 
 if __name__ == "__main__":
