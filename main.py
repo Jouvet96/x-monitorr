@@ -2,8 +2,7 @@
 import os
 import time
 import requests
-import re
-from html import unescape
+from playwright.sync_api import sync_playwright
 
 USERNAME = os.getenv("USERNAME", "xndvjo").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -12,19 +11,15 @@ CHAT_ID = os.getenv("CHAT_ID")
 CHECK_INTERVAL = 15
 last_status = None
 
-session = requests.Session()
-
 
 def send_telegram(message):
     if not BOT_TOKEN or not CHAT_ID:
-        print("HATA: BOT_TOKEN veya CHAT_ID eksik!")
+        print("TELEGRAM TOKEN VEYA CHAT ID EKSİK!")
         return False
 
     try:
-        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
-
-        response = session.post(
-            url,
+        response = requests.post(
+            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
             data={
                 "chat_id": CHAT_ID,
                 "text": message
@@ -48,45 +43,56 @@ def check_account():
 
     url = f"https://x.com/{USERNAME}"
 
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) "
-            "Chrome/131.0.0.0 Safari/537.36"
-        ),
-        "Accept-Language": "tr-TR,tr;q=0.9,en;q=0.8"
-    }
-
-    response = session.get(
-        url,
-        headers=headers,
-        timeout=20
-    )
-
-    print("X HTTP STATUS:", response.status_code)
-
-    if response.status_code != 200:
-        raise RuntimeError(
-            f"X profili yüklenemedi: HTTP {response.status_code}"
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox"]
         )
 
-    page_text = unescape(
-        re.sub(r"<[^>]+>", " ", response.text)
-    ).lower()
+        try:
+            page = browser.new_page(
+                locale="tr-TR",
+                user_agent=(
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                )
+            )
 
-    page_text = re.sub(r"\s+", " ", page_text)
+            response = page.goto(
+                url,
+                wait_until="domcontentloaded",
+                timeout=45000
+            )
 
-    target_message = (
-        "yalnızca onaylı takipçiler "
-        f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
-    )
+            if response is None:
+                raise RuntimeError("X sayfasından yanıt alınamadı.")
 
-    if target_message in page_text:
-        print("KORUMA MESAJI BULUNDU!")
-        return "ACTIVE"
+            print("X HTTP STATUS:", response.status)
 
-    print("KORUMA MESAJI BULUNAMADI!")
-    return "PASSIVE"
+            if response.status != 200:
+                raise RuntimeError(
+                    f"X profili yüklenemedi: HTTP {response.status}"
+                )
+
+            page.wait_for_timeout(5000)
+
+            page_text = page.locator("body").inner_text().lower()
+
+            target_message = (
+                "yalnızca onaylı takipçiler "
+                f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
+            )
+
+            if target_message in page_text:
+                print("KORUMA MESAJI BULUNDU!")
+                return "ACTIVE"
+
+            print("KORUMA MESAJI BULUNAMADI!")
+            return "PASSIVE"
+
+        finally:
+            browser.close()
 
 
 def main():
@@ -115,7 +121,7 @@ def main():
                         f"@{USERNAME} hesabının koruma mesajı bulundu."
                     )
 
-                elif current_status == "PASSIVE":
+                else:
                     send_telegram(
                         f"🔴 HESAP PASİF\n\n"
                         f"@{USERNAME} hesabının koruma mesajı bulunamadı."
@@ -134,7 +140,6 @@ def main():
                     f"⚠️ KONTROL EDİLEMEDİ\n\n"
                     f"@{USERNAME}\nHata: {str(e)}"
                 )
-
                 last_status = "UNKNOWN"
 
         print(f"Sonraki kontrol {CHECK_INTERVAL} saniye sonra.")
