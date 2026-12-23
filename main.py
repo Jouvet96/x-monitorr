@@ -8,9 +8,9 @@ import requests
 from playwright.sync_api import sync_playwright
 
 
-# =====================================
+# ==================================
 # AYARLAR
-# =====================================
+# ==================================
 
 USERNAME = (os.getenv("USERNAME") or "").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -24,9 +24,9 @@ CHECK_INTERVAL = 15
 last_status = None
 
 
-# =====================================
-# METİN NORMALİZASYONU
-# =====================================
+# ==================================
+# METİN DÜZENLEME
+# ==================================
 
 def normalize(text):
     text = unicodedata.normalize("NFKC", text)
@@ -35,17 +35,18 @@ def normalize(text):
     return text.strip()
 
 
-# =====================================
-# TELEGRAM MESAJI
-# =====================================
+# ==================================
+# TELEGRAM
+# ==================================
 
 def send_telegram(message):
 
     if not BOT_TOKEN or not CHAT_ID:
-        print("TELEGRAM TOKEN VEYA CHAT ID EKSİK!")
+        print("TELEGRAM BILGILERI EKSIK!")
         return False
 
     try:
+
         response = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
             data={
@@ -69,14 +70,14 @@ def send_telegram(message):
         return False
 
 
-# =====================================
+# ==================================
 # X HESAP KONTROLÜ
-# =====================================
+# ==================================
 
 def check_account():
 
     if not USERNAME:
-        raise RuntimeError("USERNAME tanımlanmamış!")
+        raise RuntimeError("USERNAME eksik!")
 
     if not X_AUTH_TOKEN or not X_CT0:
         raise RuntimeError("X oturum bilgileri eksik!")
@@ -99,8 +100,6 @@ def check_account():
                     "height": 768
                 }
             )
-
-            # X oturum çerezleri
 
             context.add_cookies([
 
@@ -130,6 +129,15 @@ def check_account():
 
             page = context.new_page()
 
+            # Sayfa hatalarını kaydet
+
+            page.on(
+                "pageerror",
+                lambda error: print(
+                    "PAGE ERROR:", str(error)
+                )
+            )
+
             response = page.goto(
                 profile_url,
                 wait_until="domcontentloaded",
@@ -137,47 +145,45 @@ def check_account():
             )
 
             if response is None:
-                raise RuntimeError(
-                    "X sayfasından yanıt alınamadı."
-                )
+                raise RuntimeError("X yanıt vermedi!")
 
             print("X HTTP STATUS:", response.status)
             print("SON URL:", page.url)
-            print("SAYFA BAŞLIĞI:", page.title())
 
             if response.status != 200:
                 raise RuntimeError(
                     f"X HTTP HATASI: {response.status}"
                 )
 
-            # Sayfanın yüklenmesini bekle
+            # JavaScript yüklenmesini bekle
 
             page.wait_for_timeout(10000)
 
-            page_text = page.locator("body").inner_text(
-                timeout=15000
-            )
+            title = page.title()
+            html = page.content()
 
-            text = normalize(page_text)
+            try:
+                body = page.locator("body").inner_text(
+                    timeout=15000
+                )
+            except Exception:
+                body = ""
 
-            print(
-                "SAYFA METİN UZUNLUĞU:",
-                len(page_text)
-            )
+            print("SAYFA BAŞLIĞI:", repr(title))
+            print("HTML UZUNLUĞU:", len(html))
+            print("BODY UZUNLUĞU:", len(body))
+            print("BODY ÖRNEĞİ:", repr(body[:2000]))
 
-            print(
-                "SAYFA METİN ÖRNEĞİ:",
-                page_text[:2000]
-            )
+            text = normalize(body)
 
             if not text:
                 raise RuntimeError(
-                    "X sayfası boş döndü."
+                    "X sayfası boş. Hesap durumu belirlenemedi."
                 )
 
-            # Koruma mesajı kontrolü
+            # KORUMA MESAJI
 
-            protection_markers = [
+            protection_phrases = [
                 "yalnızca onaylı takipçiler",
                 "yalnızca onaylanmış takipçiler",
                 "only approved followers",
@@ -191,51 +197,44 @@ def check_account():
                 "can view their posts"
             ]
 
-            protection_found = (
+            if (
                 any(
-                    marker in text
-                    for marker in protection_markers
+                    phrase in text
+                    for phrase in protection_phrases
                 )
                 and
                 any(
                     ending in text
                     for ending in protection_endings
                 )
-            )
-
-            if protection_found:
+            ):
 
                 print("KORUMA MESAJI BULUNDU!")
 
                 return "ACTIVE"
 
-            # X hata ekranı kontrolü
+            # HATA SAYFASI
 
-            unavailable_markers = [
-
+            error_markers = [
                 "something went wrong",
                 "try again",
                 "log in to x",
                 "bu isteği tamamlayamıyoruz",
-                "something unexpected happened",
-                "oturum aç",
-                "giriş yap"
-
+                "something unexpected happened"
             ]
 
             if any(
                 marker in text
-                for marker in unavailable_markers
+                for marker in error_markers
             ):
 
                 raise RuntimeError(
                     "X hata veya giriş ekranı gösteriyor."
                 )
 
-            # Profilin gerçekten yüklendiğini kontrol et
+            # PROFİL DOĞRULAMA
 
             profile_markers = [
-
                 "gönderiler",
                 "yanıtlar",
                 "medya",
@@ -244,30 +243,19 @@ def check_account():
                 "replies",
                 "media",
                 "likes"
-
             ]
 
-            profile_loaded = (
-                any(
-                    marker in text
-                    for marker in profile_markers
-                )
-                and
-                (
-                    f"@{USERNAME.casefold()}" in text
-                    or USERNAME.casefold() in text
-                )
-            )
-
-            if not profile_loaded:
+            if not any(
+                marker in text
+                for marker in profile_markers
+            ):
 
                 raise RuntimeError(
-                    "Profil doğrulanamadı. "
-                    "Yanlış PASİF sonucu engellendi."
+                    "Profil içeriği doğrulanamadı."
                 )
 
-            print("PROFİL DOĞRULANDI.")
-            print("KORUMA MESAJI BULUNAMADI!")
+            print("PROFİL İÇERİĞİ DOĞRULANDI.")
+            print("KORUMA MESAJI BULUNAMADI.")
 
             return "PASSIVE"
 
@@ -276,9 +264,9 @@ def check_account():
             browser.close()
 
 
-# =====================================
+# ==================================
 # ANA BOT
-# =====================================
+# ==================================
 
 def main():
 
@@ -299,12 +287,7 @@ def main():
 
             current_status = check_account()
 
-            print(
-                "HESAP DURUMU:",
-                current_status
-            )
-
-            # Durum değişikliği
+            print("HESAP DURUMU:", current_status)
 
             if current_status != last_status:
 
@@ -349,9 +332,9 @@ def main():
         time.sleep(CHECK_INTERVAL)
 
 
-# =====================================
+# ==================================
 # BAŞLAT
-# =====================================
+# ==================================
 
 if __name__ == "__main__":
     main()
