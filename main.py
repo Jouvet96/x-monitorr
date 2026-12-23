@@ -14,6 +14,9 @@ CHAT_ID = os.getenv("CHAT_ID", "").strip()
 
 CHECK_INTERVAL = 15
 
+PLAYWRIGHT_BROWSERS_PATH = "/opt/render/project/.cache/ms-playwright"
+os.environ["PLAYWRIGHT_BROWSERS_PATH"] = PLAYWRIGHT_BROWSERS_PATH
+
 TARGET_MESSAGE = (
     "yalnızca onaylı takipçiler "
     "@xndvjo hesabının gönderilerini görebilir"
@@ -23,10 +26,11 @@ last_status = None
 
 
 # ==================================
-# TELEGRAM MESAJI
+# TELEGRAM
 # ==================================
 
 def send_telegram(message):
+
     if not BOT_TOKEN or not CHAT_ID:
         print("TELEGRAM AYARLARI EKSİK!")
         return False
@@ -52,7 +56,7 @@ def send_telegram(message):
 
 
 # ==================================
-# X HESABI KONTROLÜ
+# X HESAP KONTROLÜ
 # ==================================
 
 def check_account():
@@ -66,13 +70,14 @@ def check_account():
 
         browser = p.chromium.launch(
             headless=True,
-            args=["--no-sandbox"]
+            args=[
+                "--no-sandbox",
+                "--disable-dev-shm-usage"
+            ]
         )
 
         try:
-            page = browser.new_page(
-                locale="tr-TR"
-            )
+            page = browser.new_page(locale="tr-TR")
 
             response = page.goto(
                 url,
@@ -93,8 +98,6 @@ def check_account():
                 )
 
             text = page.locator("body").inner_text().lower()
-
-            print("X SAYFA METNİ ALINDI.")
 
             if TARGET_MESSAGE in text:
                 print("KORUMA MESAJI BULUNDU!")
@@ -117,6 +120,7 @@ def main():
 
     print("BOT STARTED")
     print("İZLENEN HESAP:", USERNAME)
+    print("PLAYWRIGHT PATH:", PLAYWRIGHT_BROWSERS_PATH)
 
     send_telegram(
         "✅ BOT AKTİF!\n\n"
@@ -137,24 +141,19 @@ def main():
                 last_status = status
 
                 send_telegram(
-                    f"📊 İLK HESAP DURUMU: {status}\n"
-                    f"İzlenen hesap: @{USERNAME.lstrip('@')}"
+                    f"📊 İLK HESAP DURUMU: {status}"
                 )
 
             elif status != last_status:
 
                 if status == "ACTIVE":
-                    message = (
-                        "🟢 HESAP AKTİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
+                    send_telegram(
+                        f"🟢 HESAP AKTİF!\n@{USERNAME.lstrip('@')}"
                     )
                 else:
-                    message = (
-                        "🔴 HESAP PASİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
+                    send_telegram(
+                        f"🔴 HESAP PASİF!\n@{USERNAME.lstrip('@')}"
                     )
-
-                send_telegram(message)
 
                 last_status = status
 
