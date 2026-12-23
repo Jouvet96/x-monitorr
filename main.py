@@ -4,23 +4,22 @@ import time
 import json
 import requests
 
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
 
 
 # =====================================
 # AYARLAR
 # =====================================
 
-USERNAME = os.getenv("USERNAME")
-BOT_TOKEN = os.getenv("BOT_TOKEN")
-CHAT_ID = os.getenv("CHAT_ID")
-X_COOKIES = os.getenv("X_COOKIES", "")
+USERNAME = os.getenv("USERNAME", "").strip()
+BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+CHAT_ID = os.getenv("CHAT_ID", "").strip()
+
+X_COOKIES = os.getenv("X_COOKIES", "").strip()
 
 CHECK_INTERVAL = 15
 
 last_status = None
-
-session = requests.Session()
 
 
 # =====================================
@@ -29,24 +28,38 @@ session = requests.Session()
 
 def send_telegram(message):
 
-    try:
-        response = session.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            data={
-                "chat_id": CHAT_ID,
-                "text": message
-            },
-            timeout=15
-        )
+    for attempt in range(3):
 
-        print("TELEGRAM STATUS:", response.status_code)
-        print("TELEGRAM RESPONSE:", response.text)
+        try:
 
-        return response.status_code == 200
+            response = requests.post(
+                f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
+                data={
+                    "chat_id": CHAT_ID,
+                    "text": message
+                },
+                timeout=30
+            )
 
-    except Exception as e:
-        print("TELEGRAM ERROR:", str(e))
-        return False
+            print("TELEGRAM STATUS:", response.status_code)
+            print("TELEGRAM RESPONSE:", response.text)
+
+            if response.status_code == 200:
+                return True
+
+            print("TELEGRAM MESAJ HATASI.")
+
+        except requests.RequestException as e:
+
+            print(
+                f"TELEGRAM ERROR ({attempt + 1}/3):",
+                str(e)
+            )
+
+        if attempt < 2:
+            time.sleep(3)
+
+    return False
 
 
 # =====================================
@@ -56,7 +69,8 @@ def send_telegram(message):
 def load_x_cookies(context):
 
     if not X_COOKIES:
-        print("X ÇEREZLERİ TANIMLANMAMIŞ!")
+
+        print("X ÇEREZLERİ YOK. OTURUMSUZ DEVAM EDİLİYOR.")
         return
 
     try:
@@ -76,7 +90,7 @@ def load_x_cookies(context):
             if not isinstance(cookie, dict):
                 continue
 
-            if "name" not in cookie or "value" not in cookie:
+            if not cookie.get("name") or "value" not in cookie:
                 continue
 
             cookie = cookie.copy()
@@ -90,14 +104,19 @@ def load_x_cookies(context):
             valid_cookies.append(cookie)
 
         if valid_cookies:
+
             context.add_cookies(valid_cookies)
+
             print("X OTURUM ÇEREZLERİ YÜKLENDİ!")
 
         else:
-            print("GEÇERLİ X ÇEREZİ BULUNAMADI!")
+
+            print("GEÇERLİ ÇEREZ BULUNAMADI.")
 
     except Exception as e:
+
         print("COOKIE ERROR:", str(e))
+        print("OTURUMSUZ DEVAM EDİLİYOR.")
 
 
 # =====================================
@@ -113,7 +132,7 @@ def check_account(page):
 
     url = f"https://x.com/{username}"
 
-    print("YENİ KONTROL BAŞLIYOR...")
+    print("\nYENİ KONTROL BAŞLIYOR...")
     print("X SAYFASI AÇILIYOR...")
 
     response = page.goto(
@@ -123,44 +142,43 @@ def check_account(page):
     )
 
     if response is None:
-        raise RuntimeError("X sayfasından yanıt alınamadı.")
+        raise RuntimeError("X yanıt vermedi.")
 
     print("X HTTP STATUS:", response.status)
     print("SON URL:", page.url)
 
     if response.status != 200:
+
         raise RuntimeError(
             f"X erişim hatası: HTTP {response.status}"
         )
 
-    print("SAYFA BEKLEME AŞAMASINA GIRILDI")
-
     page.wait_for_timeout(5000)
 
-    print("SAYFA BEKLEME TAMAMLANDI")
+    title = page.title()
 
-    print("SAYFA BAŞLIĞI:", repr(page.title()))
+    print("SAYFA BAŞLIĞI:", repr(title))
 
     body_text = page.locator("body").inner_text(
         timeout=15000
     )
 
-    body_lower = body_text.lower()
+    body_lower = body_text.casefold()
 
-    print("HTML UZUNLUĞU:", len(page.content()))
     print("BODY UZUNLUĞU:", len(body_text))
     print("BODY ÖRNEĞİ:", repr(body_text[:1200]))
 
-    # Profil doğrulama
+    # Profilin gerçekten yüklendiğini doğrula.
     if f"@{username}" not in body_lower:
+
         raise RuntimeError(
-            "Profil içeriği doğrulanamadı."
+            "Profil doğrulanamadı. Durum belirlenemedi."
         )
 
     print("PROFİL İÇERİĞİ DOĞRULANDI.")
 
     # =================================
-    # KORUMALI HESAP KONTROLÜ
+    # KORUMALI HESAP TESPİTİ
     # =================================
 
     target_message = "bu gönderiler korumalı"
@@ -186,14 +204,14 @@ def main():
 
     global last_status
 
+    if not USERNAME:
+        raise ValueError("USERNAME tanımlanmamış!")
+
     if not BOT_TOKEN:
         raise ValueError("BOT_TOKEN tanımlanmamış!")
 
     if not CHAT_ID:
         raise ValueError("CHAT_ID tanımlanmamış!")
-
-    if not USERNAME:
-        raise ValueError("USERNAME tanımlanmamış!")
 
     print("BOT STARTED")
     print("İZLENEN HESAP:", USERNAME)
@@ -206,16 +224,12 @@ def main():
 
     with sync_playwright() as p:
 
-        browser = None
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox"]
+        )
 
         try:
-
-            print("CHROMIUM BAŞLATILIYOR...")
-
-            browser = p.chromium.launch(
-                headless=True,
-                args=["--no-sandbox"]
-            )
 
             print("CHROMIUM BAŞLATILDI.")
 
@@ -253,17 +267,14 @@ def main():
                                 "koruma mesajı bulunamadı."
                             )
 
-                        send_telegram(message)
+                        sent = send_telegram(message)
 
-                        last_status = status
+                        if sent:
+                            last_status = status
 
                     else:
 
                         print("Durum değişmedi.")
-
-                except PlaywrightTimeoutError as e:
-
-                    print("PLAYWRIGHT TIMEOUT:", str(e))
 
                 except Exception as e:
 
@@ -278,9 +289,14 @@ def main():
 
         finally:
 
-            if browser is not None:
-                browser.close()
-                print("CHROMIUM KAPATILDI.")
+            try:
+                context.close()
+            except Exception:
+                pass
+
+            browser.close()
+
+            print("CHROMIUM KAPATILDI.")
 
 
 # =====================================
