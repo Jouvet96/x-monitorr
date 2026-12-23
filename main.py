@@ -60,7 +60,7 @@ def check_account():
             # Önce X ana sayfasını aç
             try:
                 page.goto(
-                    "https://x.com/",
+                    "https://twitter.com/",
                     wait_until="domcontentloaded",
                     timeout=30000
                 )
