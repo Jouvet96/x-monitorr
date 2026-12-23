@@ -4,7 +4,7 @@ import time
 import requests
 from playwright.sync_api import sync_playwright
 
-USERNAME = os.getenv("USERNAME", "xndvjo").strip().lstrip("@")
+USERNAME = os.getenv("USERNAME").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 CHAT_ID = os.getenv("CHAT_ID")
 
