@@ -65,6 +65,8 @@ def check_account():
 
     with sync_playwright() as p:
 
+        print("PLAYWRIGHT EXECUTABLE:", p.chromium.executable_path)
+
         browser = p.chromium.launch(
             headless=True,
             args=[
@@ -100,7 +102,6 @@ def check_account():
             print("X SAYFA METNİ ALINDI.")
 
             if TARGET_MESSAGE in text:
-
                 print("KORUMA MESAJI BULUNDU!")
                 return "ACTIVE"
 
@@ -149,33 +150,24 @@ def main():
             elif status != last_status:
 
                 if status == "ACTIVE":
-
                     send_telegram(
-                        "🟢 HESAP AKTİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
+                        f"🟢 HESAP AKTİF!\n@{USERNAME.lstrip('@')}"
                     )
 
                 else:
-
                     send_telegram(
-                        "🔴 HESAP PASİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
+                        f"🔴 HESAP PASİF!\n@{USERNAME.lstrip('@')}"
                     )
 
                 last_status = status
 
             else:
-
                 print("Durum değişmedi.")
 
         except Exception as e:
-
             print("MAIN ERROR:", str(e))
 
-        print(
-            f"{CHECK_INTERVAL} saniye sonra yeniden kontrol edilecek."
-        )
-
+        print(f"{CHECK_INTERVAL} saniye sonra yeniden kontrol edilecek.")
         time.sleep(CHECK_INTERVAL)
 
 
