@@ -1,41 +1,23 @@
 
 import os
-
-# Tarayıcıyı Playwright paketinin kendi dizinine kur
-os.environ["PLAYWRIGHT_BROWSERS_PATH"] = "0"
-
 import time
 import requests
+
 from playwright.sync_api import sync_playwright
 
-# ==================================
-# AYARLAR
-# ==================================
-
-USERNAME = os.getenv("USERNAME", "").strip()
+USERNAME = os.getenv("USERNAME", "").strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("CHAT_ID", "").strip()
 
-CHECK_INTERVAL = 15
+X_AUTH_TOKEN = os.getenv("X_AUTH_TOKEN", "").strip()
+X_CT0 = os.getenv("X_CT0", "").strip()
 
-TARGET_MESSAGE = (
-    f"yalnızca onaylı takipçiler "
-    f"@{USERNAME.lstrip('@')} hesabının gönderilerini görebilir"
-).lower()
+CHECK_INTERVAL = 15
 
 last_status = None
 
 
-# ==================================
-# TELEGRAM
-# ==================================
-
 def send_telegram(message):
-
-    if not BOT_TOKEN or not CHAT_ID:
-        print("TELEGRAM AYARLARI EKSİK!")
-        return False
-
     try:
         response = requests.post(
             f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
@@ -47,38 +29,83 @@ def send_telegram(message):
         )
 
         print("TELEGRAM STATUS:", response.status_code)
-        print("TELEGRAM RESPONSE:", response.text)
-
-        return response.ok
+        return response.status_code == 200
 
     except Exception as e:
-        print("TELEGRAM ERROR:", str(e))
+        print("TELEGRAM ERROR:", e)
         return False
 
 
-# ==================================
-# X HESAP KONTROLÜ
-# ==================================
+def check_account(page):
 
-def check_account():
+    url = f"https://x.com/{USERNAME}"
+
+    try:
+        response = page.goto(
+            url,
+            wait_until="domcontentloaded",
+            timeout=45000
+        )
+
+        if response is None:
+            print("X RESPONSE ALINAMADI")
+            return None
+
+        print("X HTTP STATUS:", response.status)
+
+        if response.status != 200:
+            print("X ERİŞİM HATASI")
+            return None
+
+        page.wait_for_timeout(4000)
+
+        if "/login" in page.url.lower():
+            print("X LOGIN SAYFASINA YÖNLENDİRDİ")
+            return None
+
+        body = page.locator("body").inner_text(
+            timeout=10000
+        ).lower()
+
+        target_message = (
+            f"yalnızca onaylı takipçiler "
+            f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
+        )
+
+        print("KORUMA MESAJI:", target_message)
+
+        if target_message in body:
+            print("KORUMA MESAJI BULUNDU!")
+            return "AKTİF"
+
+        print("KORUMA MESAJI BULUNAMADI!")
+        return "PASİF"
+
+    except Exception as e:
+        print("X KONTROL HATASI:", e)
+        return None
+
+
+def main():
+
+    global last_status
 
     if not USERNAME:
-        raise ValueError("USERNAME tanımlanmamış!")
+        raise ValueError("USERNAME eksik!")
 
-    url = f"https://x.com/{USERNAME.lstrip('@')}"
+    if not BOT_TOKEN or not CHAT_ID:
+        raise ValueError("BOT_TOKEN veya CHAT_ID eksik!")
+
+    print("BOT STARTED")
+    print("İZLENEN HESAP:", USERNAME)
+
+    send_telegram(
+        "✅ BOT AKTİF!\n\n"
+        f"İzlenen hesap: @{USERNAME}\n"
+        "Kontrol aralığı: 15 saniye."
+    )
 
     with sync_playwright() as p:
-
-        executable = p.chromium.executable_path
-
-        print("CHROMIUM EXECUTABLE:", executable)
-        print("CHROMIUM DOSYASI VAR MI:", os.path.exists(executable))
-
-        if not os.path.exists(executable):
-            raise RuntimeError(
-                "Chromium dosyası bulunamadı. "
-                "Render Build Command kontrol edilmeli."
-            )
 
         browser = p.chromium.launch(
             headless=True,
@@ -88,111 +115,78 @@ def check_account():
             ]
         )
 
+        context = browser.new_context(
+            locale="tr-TR"
+        )
+
+        cookies = []
+
+        if X_AUTH_TOKEN:
+            cookies.append({
+                "name": "auth_token",
+                "value": X_AUTH_TOKEN,
+                "domain": ".x.com",
+                "path": "/",
+                "secure": True
+            })
+
+        if X_CT0:
+            cookies.append({
+                "name": "ct0",
+                "value": X_CT0,
+                "domain": ".x.com",
+                "path": "/",
+                "secure": True
+            })
+
+        if cookies:
+            context.add_cookies(cookies)
+
+        page = context.new_page()
+
         try:
 
-            page = browser.new_page(locale="tr-TR")
+            while True:
 
-            response = page.goto(
-                url,
-                wait_until="domcontentloaded",
-                timeout=45000
-            )
+                print("\nYENİ KONTROL BAŞLIYOR...")
 
-            page.wait_for_timeout(5000)
+                new_status = check_account(page)
 
-            if response is None:
-                raise RuntimeError("X yanıt vermedi.")
+                if new_status is None:
+                    print("DURUM BELİRLENEMEDİ. TEKRAR DENENECEK.")
 
-            print("X HTTP STATUS:", response.status)
+                elif new_status != last_status:
 
-            if response.status >= 400:
-                raise RuntimeError(
-                    f"X profili yüklenemedi: HTTP {response.status}"
-                )
+                    print("DURUM DEĞİŞTİ:", new_status)
 
-            text = page.locator("body").inner_text().lower()
+                    if new_status == "AKTİF":
 
-            print("X SAYFA METNİ ALINDI.")
+                        message = (
+                            f"🟢 HESAP AKTİF!\n\n"
+                            f"İzlenen hesap: @{USERNAME}\n"
+                            "Koruma mesajı bulundu."
+                        )
 
-            if TARGET_MESSAGE in text:
-                print("KORUMA MESAJI BULUNDU!")
-                return "ACTIVE"
+                    else:
 
-            print("KORUMA MESAJI BULUNAMADI!")
-            return "PASSIVE"
+                        message = (
+                            f"🔴 HESAP PASİF!\n\n"
+                            f"İzlenen hesap: @{USERNAME}\n"
+                            "Koruma mesajı bulunamadı."
+                        )
+
+                    if send_telegram(message):
+                        last_status = new_status
+
+                else:
+                    print("DURUM DEĞİŞMEDİ:", new_status)
+
+                print("SONRAKİ KONTROL 15 SANİYE SONRA.")
+
+                time.sleep(CHECK_INTERVAL)
 
         finally:
             browser.close()
-
-
-# ==================================
-# ANA PROGRAM
-# ==================================
-
-def main():
-
-    global last_status
-
-    print("BOT STARTED")
-    print("İZLENEN HESAP:", USERNAME)
-    print("TARGET MESSAGE:", TARGET_MESSAGE)
-    print("PLAYWRIGHT BROWSERS PATH:",
-          os.environ["PLAYWRIGHT_BROWSERS_PATH"])
-
-    send_telegram(
-        "✅ BOT AKTİF!\n\n"
-        f"İzlenen hesap: @{USERNAME.lstrip('@')}\n"
-        "İzleme sistemi başlatıldı."
-    )
-
-    while True:
-
-        try:
-
-            status = check_account()
-
-            print("HESAP DURUMU:", status)
-
-            if last_status is None:
-
-                last_status = status
-
-                send_telegram(
-                    f"📊 İLK HESAP DURUMU: {status}\n"
-                    f"İzlenen hesap: @{USERNAME.lstrip('@')}"
-                )
-
-            elif status != last_status:
-
-                if status == "ACTIVE":
-
-                    send_telegram(
-                        "🟢 HESAP AKTİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
-                    )
-
-                else:
-
-                    send_telegram(
-                        "🔴 HESAP PASİF!\n"
-                        f"@{USERNAME.lstrip('@')}"
-                    )
-
-                last_status = status
-
-            else:
-
-                print("Durum değişmedi.")
-
-        except Exception as e:
-
-            print("MAIN ERROR:", str(e))
-
-        print(
-            f"{CHECK_INTERVAL} saniye sonra yeniden kontrol edilecek."
-        )
-
-        time.sleep(CHECK_INTERVAL)
 
 
 if __name__ == "__main__":
