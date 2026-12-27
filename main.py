@@ -4,7 +4,6 @@ import threading
 import requests
 
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeoutError
 
 
 # =====================================
@@ -16,6 +15,7 @@ USERNAME = (
 ).strip().lstrip("@")
 BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("CHAT_ID", "").strip()
+X_BEARER_TOKEN = os.getenv("X_BEARER_TOKEN", "").strip()
 
 CHECK_INTERVAL = 60
 
@@ -72,63 +72,32 @@ def send_telegram(message):
 # HESAP KONTROLÜ
 # =====================================
 
-def check_account(page):
+def check_account():
 
-    url = f"https://x.com/{USERNAME}"
-
-    print("\nYENİ KONTROL BAŞLIYOR...")
-    print("HEDEF:", url)
+    print("\nYENİ KONTROL:", USERNAME)
 
     try:
-        response = page.goto(
-            url,
-            wait_until="domcontentloaded",
-            timeout=45000
+        response = requests.get(
+            f"https://api.x.com/2/users/by/username/{USERNAME}",
+            params={"user.fields": "protected"},
+            headers={"Authorization": f"Bearer {X_BEARER_TOKEN}"},
+            timeout=20
         )
 
-        if response is None:
-            print("X RESPONSE ALINAMADI")
+        if response.status_code != 200:
+            print("X API HATASI:", response.status_code, response.text[:300])
             return None
 
-        print("X HTTP STATUS:", response.status)
+        protected = response.json().get("data", {}).get("protected")
 
-        if response.status != 200:
-            print("X ERİŞİM HATASI")
+        if protected is None:
+            print("HESAP BİLGİSİ ALINAMADI:", response.text[:300])
             return None
 
-        page.wait_for_timeout(4000)
+        return "AKTİF" if protected else "PASİF"
 
-        current_url = page.url.lower()
-
-        if "/login" in current_url or "/i/flow/" in current_url:
-            print("X LOGIN SAYFASINA YÖNLENDİRDİ")
-            return None
-
-        body = page.locator("body").inner_text(timeout=10000)
-        body = " ".join(body.split()).lower()
-
-        target_message = (
-            f"yalnızca onaylı takipçiler "
-            f"@{USERNAME.lower()} hesabının gönderilerini görebilir"
-        )
-
-        if target_message in body:
-            print("KORUMA MESAJI BULUNDU!")
-            return "AKTİF"
-
-        if page.locator('article[data-testid="tweet"]').count() > 0:
-            print("GÖNDERİLER GÖRÜNÜYOR")
-            return "PASİF"
-
-        print("NE MESAJ NE GÖNDERİ VAR:", body[:300])
-        return None
-
-    except PlaywrightTimeoutError:
-        print("X SAYFA ZAMAN AŞIMI")
-        return None
-
-    except Exception as e:
-        print("X KONTROL HATASI:", str(e))
+    except (requests.RequestException, ValueError) as e:
+        print("X KONTROL HATASI:", type(e).__name__)
         return None
 
 
@@ -149,6 +118,9 @@ def main():
     if not CHAT_ID:
         raise ValueError("CHAT_ID TANIMLANMAMIŞ!")
 
+    if not X_BEARER_TOKEN:
+        raise ValueError("X_BEARER_TOKEN TANIMLANMAMIŞ!")
+
     start_web()
 
     print("BOT STARTED")
@@ -161,52 +133,38 @@ def main():
         f"Kontrol aralığı: {CHECK_INTERVAL} saniye."
     )
 
-    with sync_playwright() as p:
+    while True:
 
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"]
-        )
+        new_status = check_account()
 
-        context = browser.new_context(locale="tr-TR")
-        page = context.new_page()
+        if new_status is None:
+            print("DURUM BELİRLENEMEDİ. TEKRAR DENENECEK.")
 
-        try:
-            while True:
+        elif new_status != last_status:
 
-                new_status = check_account(page)
+            print("DURUM DEĞİŞTİ:", new_status)
 
-                if new_status is None:
-                    print("DURUM BELİRLENEMEDİ. TEKRAR DENENECEK.")
+            if new_status == "AKTİF":
+                message = (
+                    "🟢 HESAP AKTİF!\n\n"
+                    f"İzlenen hesap: @{USERNAME}\n"
+                    "Hesap korumalı."
+                )
+            else:
+                message = (
+                    "🔴 HESAP PASİF!\n\n"
+                    f"İzlenen hesap: @{USERNAME}\n"
+                    "Hesap korumalı değil."
+                )
 
-                elif new_status != last_status:
+            if send_telegram(message):
+                last_status = new_status
 
-                    print("DURUM DEĞİŞTİ:", new_status)
+        else:
+            print("DURUM DEĞİŞMEDİ:", new_status)
 
-                    if new_status == "AKTİF":
-                        message = (
-                            "🟢 HESAP AKTİF!\n\n"
-                            f"İzlenen hesap: @{USERNAME}\n"
-                            "Koruma mesajı bulundu."
-                        )
-                    else:
-                        message = (
-                            "🔴 HESAP PASİF!\n\n"
-                            f"İzlenen hesap: @{USERNAME}\n"
-                            "Koruma mesajı yok, gönderiler görünüyor."
-                        )
-
-                    if send_telegram(message):
-                        last_status = new_status
-
-                else:
-                    print("DURUM DEĞİŞMEDİ:", new_status)
-
-                print("SONRAKİ KONTROL", CHECK_INTERVAL, "SANİYE SONRA.")
-                time.sleep(CHECK_INTERVAL)
-
-        finally:
-            browser.close()
+        print("SONRAKİ KONTROL", CHECK_INTERVAL, "SANİYE SONRA.")
+        time.sleep(CHECK_INTERVAL)
 
 
 if __name__ == "__main__":
