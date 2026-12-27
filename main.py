@@ -88,7 +88,15 @@ def check_account():
             print("X API HATASI:", response.status_code, response.text[:300])
             return None
 
-        protected = response.json().get("data", {}).get("protected")
+        result = response.json()
+
+        # Kapatılmış, silinmiş veya askıdaki hesapta "data" gelmez
+        errors = {e.get("title") for e in result.get("errors", [])}
+        if "data" not in result and errors & {"Not Found Error", "Forbidden"}:
+            print("HESAP BULUNAMADI:", response.text[:300])
+            return "YOK"
+
+        protected = result.get("data", {}).get("protected")
 
         if protected is None:
             print("HESAP BİLGİSİ ALINAMADI:", response.text[:300])
@@ -149,6 +157,12 @@ def main():
                     "🟢 HESAP AKTİF!\n\n"
                     f"İzlenen hesap: @{USERNAME}\n"
                     "Hesap korumalı."
+                )
+            elif new_status == "YOK":
+                message = (
+                    "🔴 HESAP PASİF!\n\n"
+                    f"İzlenen hesap: @{USERNAME}\n"
+                    "Hesap bulunamadı veya askıda."
                 )
             else:
                 message = (
