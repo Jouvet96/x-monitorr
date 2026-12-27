@@ -148,6 +148,11 @@ def main():
         if new_status is None:
             print("DURUM BELİRLENEMEDİ. TEKRAR DENENECEK.")
 
+        elif last_status is None:
+            # İlk kontrol: durumu sadece kaydet, mesaj atma
+            last_status = new_status
+            print("BAŞLANGIÇ DURUMU:", new_status)
+
         elif new_status != last_status:
 
             print("DURUM DEĞİŞTİ:", new_status)
