@@ -17,7 +17,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
 CHAT_ID = os.getenv("CHAT_ID", "").strip()
 X_BEARER_TOKEN = os.getenv("X_BEARER_TOKEN", "").strip()
 
-CHECK_INTERVAL = 30
+CHECK_INTERVAL = 15
 
 last_status = None
 
